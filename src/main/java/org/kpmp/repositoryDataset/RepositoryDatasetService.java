@@ -1,10 +1,13 @@
 package org.kpmp.repositoryDataset;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestTemplate;
@@ -28,6 +31,12 @@ public class RepositoryDatasetService  {
 	private RepositoryFileDatasetRepository fileRepo;
 	@Value("${recently-released-date}")
 	private String recentlyReleasedDate;
+    @Value("${elasticsearch.host}")
+    private String elasticsearchHost;
+    @Value("${elasticsearch.index.name}")
+    private String indexName;
+    @Value("${elasticsearch.api-key}")
+    private String esApiKey;
 
 	private RestTemplate restTemplate;
 	private Environment env;
@@ -53,8 +62,10 @@ public class RepositoryDatasetService  {
 		}
 	}
 
-	@Autowired
-	public RepositoryDatasetService(RepositoryFileDatasetRepository fileRepo, RestTemplate restTemplate, Environment env) {
+    public record LoadResult(int indexed, int failed, List<String> errors) {}
+
+    @Autowired
+	public RepositoryDatasetService(RepositoryFileDatasetRepository fileRepo, @Qualifier("esRestTemplate") RestTemplate restTemplate, Environment env) {
 		this.fileRepo = fileRepo;
 		this.restTemplate = restTemplate;
 		this.env = env;
@@ -143,6 +154,75 @@ public class RepositoryDatasetService  {
 		return responses;
 	}
 
+    private void recreateIndex() {
+        String indexUrl = elasticsearchHost + "/" + indexName;
+
+        HttpHeaders deleteHeaders = new HttpHeaders();
+        deleteHeaders.set("Authorization", "ApiKey " + esApiKey);
+
+        restTemplate.exchange(indexUrl + "?ignore_unavailable=true", HttpMethod.DELETE,
+                new HttpEntity<>(deleteHeaders), String.class);
+
+        HttpHeaders createHeaders = new HttpHeaders();
+        createHeaders.set("Authorization", "ApiKey " + esApiKey);
+        createHeaders.setContentType(MediaType.APPLICATION_JSON);
+
+        String settings = """
+        {
+          "mappings": {
+            "dynamic_templates": [
+              { "strings_as_keyword": {
+                  "match_mapping_type": "string",
+                  "mapping": { "type": "keyword" } } }
+            ]
+          }
+        }""";
+
+        restTemplate.exchange(indexUrl, HttpMethod.PUT,
+                new HttpEntity<>(settings, createHeaders), String.class);
+    }
+
+    public LoadResult loadElasticsearch() throws Exception {
+        List<RepositoryDatasetDisplay> datasets = getRepositoryDataset();
+        recreateIndex();
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("Authorization", "ApiKey " + esApiKey);
+        headers.setContentType(MediaType.parseMediaType("application/x-ndjson"));
+        List<String> errors = new ArrayList<>();
+        int indexed = 0;
+
+        ObjectMapper mapper = new ObjectMapper();
+        final int batchSize = 500;
+
+        for (int start = 0; start < datasets.size(); start += batchSize) {
+            List<RepositoryDatasetDisplay> batch =
+                    datasets.subList(start, Math.min(start + batchSize, datasets.size()));
+
+            StringBuilder body = new StringBuilder();
+            for (RepositoryDatasetDisplay doc : batch) {
+                body.append(mapper.writeValueAsString(
+                                Map.of("index", Map.of("_index", indexName, "_id", java.util.UUID.randomUUID().toString()))))
+                        .append('\n');
+                body.append(mapper.writeValueAsString(doc)).append('\n');
+            }
+
+            JsonNode response = restTemplate.postForObject(
+                    elasticsearchHost + "/_bulk",
+                    new HttpEntity<>(body.toString(), headers),
+                    JsonNode.class);
+
+            for (JsonNode item : response.path("items")) {
+                JsonNode result = item.path("index");
+                if (result.has("error")) {
+                    errors.add(result.path("_id").asText() + ": "
+                            + result.path("error").path("reason").asText());
+                } else {
+                    indexed++;
+                }
+            }
+        }
+        return new LoadResult(indexed, errors.size(), errors);
+    }
 	
 
 
