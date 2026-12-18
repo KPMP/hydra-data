@@ -1,6 +1,7 @@
 package org.kpmp.repositoryDataset;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -169,12 +170,18 @@ public class RepositoryDatasetService  {
 
         String settings = """
         {
+          "settings": {
+            "index": { "max_result_window": 50000 }
+          },
           "mappings": {
             "dynamic_templates": [
               { "strings_as_keyword": {
                   "match_mapping_type": "string",
                   "mapping": { "type": "keyword" } } }
-            ]
+            ],
+            "properties": {
+                "file_size": { "type": "long" }
+             }
           }
         }""";
 

@@ -22,7 +22,7 @@ public class RepositoryDatasetController {
         return "Successfully added " + repositoryDatasetService.loadEnterpriseSearch().size() + " documents.";
     }
 
-    @RequestMapping(value = "/api/v1/spatial-viewer/load-elastic-search", method = RequestMethod.GET)
+    @RequestMapping(value = "/api/v1/repository/load-elastic-search", method = RequestMethod.GET)
     public @ResponseBody String loadElasticSearch(HttpServletRequest request) throws Exception {
         return "Successfully added " + repositoryDatasetService.loadElasticsearch().indexed() + " documents.";
     }
